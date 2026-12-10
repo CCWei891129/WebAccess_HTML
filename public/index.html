@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>即時警報監控系統</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="script.js?v=39" defer></script>
+  <link rel="stylesheet" href="style.css?v=24" />
+  <link href="fonts/inter/inter.css" rel="stylesheet">
+</head>
+<body>
+  <div class="app-container">
+    <header class="header">
+      <div class="header-content">
+        <div class="status-storage" hidden>
+          <div class="status-indicator">
+            <div class="status-dot" id="statusDot"></div>
+            <span class="status-text" id="statusText">等待連接...</span>
+          </div>
+          <span id="monitorCount">0 項</span>
+          <span id="connectionStatus">已連接</span>
+        </div>
+        <div class="header-actions">
+          <button id="settingBtn" class="settings-btn" aria-label="設定">
+            <span id="connectionIndicator" class="connection-icon pending" role="img" aria-label="連線狀態未知"></span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主要內容區域 -->
+    <main class="main-content">
+      <section id="mediaContainer" class="media-container" aria-label="媒體輪播" hidden>
+        <div id="mediaContent" class="media-content"></div>
+      </section>
+      <!-- 警報顯示區域 -->
+      <div id="popupContainer" class="alarm-container"></div>
+    </main>
+
+    <!-- 設定模態框 -->
+    <div id="settingModal" class="modal hidden">
+      <div class="modal-overlay"></div>
+      <div class="modal-content">
+        <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center;">
+          <h2>警報設定</h2>
+          <div style="display: flex; gap: 1.2rem; align-items: center;">
+            <button id="saveSettingsBtn" class="save-btn" title="儲存設定" style="padding: 0.5rem 0.7rem; min-width: unset; width: auto;">
+              保存
+            </button>
+          <button id="closeSettingsBtn" class="close-btn">
+            X
+          </button>
+          </div>
+        </div>
+        <div class="modal-body">
+          <div class="modal-controls">
+            <div class="search-box">
+              <input type="text" id="searchAlarm" placeholder="搜尋警報項目..." />
+            </div>
+            <label class="select-all-option">
+              <input type="checkbox" id="selectAll" />
+              <span>全選</span>
+            </label>
+          </div>
+          <p class="modal-description">選擇需要監控的警報項目：<span id="selectedCount"></span></p>
+          <div id="alarmOptions" class="options-container"></div>
+        </div>
+      </div>
+    </div>
+    <!-- 警報跑馬燈 -->
+    <div class="marquee-container">
+      <div class="marquee-content" id="marqueeContent">
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# 相依套件：可用 npm install 重新產生（案場離線部署時請整包帶 node_modules 過去）
+node_modules/
+
+# Windows 服務（node-windows）的執行檔與日誌
+daemon/
+
+# 備份檔與安裝檔
+_backup/
+*.bak-*
+*.exe
+*.msi
+
+# 已停用的存取金鑰資料夾
+/private/
+
+# 執行時自動產生、每個案場不同
+public/alarm_map.csv
+public/alarm_settings.json

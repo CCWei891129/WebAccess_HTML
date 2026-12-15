@@ -16,7 +16,7 @@
 ## 安裝步驟（Windows）
 
 1. **解壓縮到固定的位置**，例如 `C:\WebAccess_HTML`。服務會綁定這個路徑，之後搬移或改名資料夾要重新安裝服務。
-2. **修改 `server.js` 開頭的連線設定**（約第 15–19 行）：
+2. **修改 `server.js` 開頭 `const CONFIG = {` 裡的連線設定**：
    - `PROJECT_NAME`：WebAccess 專案名稱
    - `API_BASE`：`https://<WebAccess 主機 IP>/WaWebService/Json`
    - `USERNAME`、`PASSWORD`：WebAccess 帳號密碼

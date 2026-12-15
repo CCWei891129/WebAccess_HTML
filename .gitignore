@@ -16,3 +16,7 @@ _backup/
 # 執行時自動產生、每個案場不同
 public/alarm_map.csv
 public/alarm_settings.json
+
+# 輪播媒體的原始檔名與播放速度（每個案場不同，由管理頁產生）
+public/media/.labels.json
+public/media/.carousel.json

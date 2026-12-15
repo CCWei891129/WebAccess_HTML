@@ -75,6 +75,53 @@
     }
     .hint strong { color: var(--text); font-weight: 600; }
 
+    /* 播放速度 */
+    .speed {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px 28px;
+      flex-wrap: wrap;
+    }
+    .speed h2 { margin: 0; font-size: 1.05rem; flex-basis: 100%; }
+    .speed .field { display: flex; align-items: center; gap: 8px; }
+    .speed .field > span { color: var(--muted); font-size: 0.92rem; }
+    .stepper { display: flex; align-items: center; }
+    .stepper button {
+      width: 34px;
+      height: 36px;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--line);
+      cursor: pointer;
+      font-size: 1.1rem;
+    }
+    .stepper button:first-child { border-radius: 8px 0 0 8px; }
+    .stepper button:last-child { border-radius: 0 8px 8px 0; }
+    .stepper button:hover { background: #31415a; }
+    .stepper input {
+      width: 64px;
+      height: 36px;
+      text-align: center;
+      background: #0b1220;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-left: 0;
+      border-right: 0;
+      font: inherit;
+      font-weight: 600;
+      -moz-appearance: textfield;
+    }
+    .stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    .stepper input:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
+    .stepper input.invalid { outline: 2px solid var(--danger); outline-offset: -2px; }
+    .speed .note { color: var(--muted); font-size: 0.85rem; }
+    .speed .save-speed { margin-left: auto; }
+
     /* 上傳區 */
     .dropzone {
       display: block;
@@ -296,9 +343,33 @@
     </header>
 
     <div class="hint">
-      依清單順序輪播：<strong>圖片</strong>每張 5 秒、<strong>PDF</strong> 每頁 5 秒、<strong>影片</strong>播完自動換下一個。
+      依清單順序輪播：<strong>圖片</strong>每張 <span id="hintImage">5</span> 秒、<strong>PDF</strong> 每頁 <span id="hintPdf">5</span> 秒、<strong>影片</strong>播完自動換下一個。
       發生警報時會暫停輪播，警報解除後從第一個重新開始。
     </div>
+
+    <section class="speed" aria-labelledby="speedTitle">
+      <h2 id="speedTitle">播放速度</h2>
+      <label class="field">
+        <span>圖片每張</span>
+        <span class="stepper">
+          <button type="button" data-step="-1" data-target="imageSeconds" aria-label="圖片秒數減一">−</button>
+          <input type="number" id="imageSeconds" min="1" max="600" step="1" inputmode="numeric">
+          <button type="button" data-step="1" data-target="imageSeconds" aria-label="圖片秒數加一">+</button>
+        </span>
+        <span>秒</span>
+      </label>
+      <label class="field">
+        <span>PDF 每頁</span>
+        <span class="stepper">
+          <button type="button" data-step="-1" data-target="pdfPageSeconds" aria-label="PDF 秒數減一">−</button>
+          <input type="number" id="pdfPageSeconds" min="1" max="600" step="1" inputmode="numeric">
+          <button type="button" data-step="1" data-target="pdfPageSeconds" aria-label="PDF 秒數加一">+</button>
+        </span>
+        <span>秒</span>
+      </label>
+      <span class="note">可設 1～600 秒，影片一律完整播完</span>
+      <button class="btn primary save-speed" id="saveSpeedBtn" type="button" disabled>儲存速度</button>
+    </section>
 
     <label class="dropzone" id="dropzone">
       <input type="file" id="fileInput" multiple
@@ -372,6 +443,61 @@
       return data;
     }
 
+    // ---------- 播放速度 ----------
+    const SPEED_KEYS = ['imageSeconds', 'pdfPageSeconds'];
+    const SPEED_MIN = 1, SPEED_MAX = 600;
+    let savedSpeed = { imageSeconds: 5, pdfPageSeconds: 5 };
+
+    const speedValue = key => Number($(key).value);
+    const speedValid = key => Number.isInteger(speedValue(key)) && speedValue(key) >= SPEED_MIN && speedValue(key) <= SPEED_MAX;
+    const speedLoaded = () => SPEED_KEYS.every(key => $(key).value !== '' || document.activeElement === $(key));
+    const speedChanged = () => speedLoaded() && SPEED_KEYS.some(key => speedValue(key) !== savedSpeed[key]);
+
+    function refreshSpeedUi() {
+      SPEED_KEYS.forEach(key => $(key).classList.toggle('invalid', !speedValid(key)));
+      $('saveSpeedBtn').disabled = !speedChanged() || !SPEED_KEYS.every(speedValid);
+      $('hintImage').textContent = savedSpeed.imageSeconds;
+      $('hintPdf').textContent = savedSpeed.pdfPageSeconds;
+    }
+
+    // 從伺服器收到設定時更新；使用者正在修改還沒儲存的欄位不會被蓋掉
+    function applySavedSpeed(settings, force = false) {
+      if (!settings) return;
+      const editing = speedChanged();
+      savedSpeed = { ...savedSpeed, ...settings };
+      if (force || !editing) SPEED_KEYS.forEach(key => { $(key).value = savedSpeed[key]; });
+      refreshSpeedUi();
+    }
+
+    document.querySelectorAll('.stepper button').forEach(btn => btn.addEventListener('click', () => {
+      const input = $(btn.dataset.target);
+      const current = Number.isFinite(Number(input.value)) ? Math.round(Number(input.value)) : savedSpeed[btn.dataset.target];
+      input.value = Math.min(SPEED_MAX, Math.max(SPEED_MIN, current + Number(btn.dataset.step)));
+      refreshSpeedUi();
+    }));
+    SPEED_KEYS.forEach(key => $(key).addEventListener('input', refreshSpeedUi));
+    SPEED_KEYS.forEach(key => $(key).addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !$('saveSpeedBtn').disabled) saveSpeed();
+    }));
+
+    async function saveSpeed() {
+      const body = Object.fromEntries(SPEED_KEYS.map(key => [key, speedValue(key)]));
+      $('saveSpeedBtn').disabled = true;
+      try {
+        const data = await api('/api/media/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        applySavedSpeed(data.settings, true);
+        toast(`播放速度已儲存：圖片每張 ${data.settings.imageSeconds} 秒、PDF 每頁 ${data.settings.pdfPageSeconds} 秒`);
+      } catch (error) {
+        toast(error.message, 'error');
+        refreshSpeedUi();
+      }
+    }
+    $('saveSpeedBtn').addEventListener('click', saveSpeed);
+
     const isDirty = () => state.current.length !== state.saved.length ||
       state.current.some((item, i) => item.name !== state.saved[i].name);
 
@@ -379,6 +505,7 @@
     async function loadList() {
       try {
         const data = await api('/api/media');
+        applySavedSpeed(data.settings);
         state.saved = data.media;
         state.current = [...data.media];
         state.pendingRemoteChange = false;
@@ -696,7 +823,7 @@
 
     // 離開頁面前提醒未儲存的排序
     window.addEventListener('beforeunload', event => {
-      if (isDirty() || state.uploading > 0) {
+      if (isDirty() || state.uploading > 0 || speedChanged()) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -705,6 +832,7 @@
     // ---------- 其他人變更時同步 ----------
     if (window.io) {
       const socket = io();
+      socket.on('carousel-settings-updated', settings => applySavedSpeed(settings));
       socket.on('media-updated', () => {
         if (state.busy || state.uploading > 0) return; // 自己的操作完成後會重新讀取
         if (isDirty()) {

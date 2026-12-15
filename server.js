@@ -542,6 +542,8 @@ function setupRoutes() {
       clearTimeout(mediaNotifyTimer);
       mediaNotifyTimer = setTimeout(() => io.emit('media-updated'), 1000);
     },
+    // 播放速度改了：看板從下一個畫面開始套用，不必重新開始輪播
+    onSettingsChange: settings => io.emit('carousel-settings-updated', settings),
     logger: Logger
   });
 

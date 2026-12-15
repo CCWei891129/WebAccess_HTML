@@ -19,7 +19,12 @@ export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 單檔上限 2 GB
 
 const MEDIA_NAME = /^(\d+)\.([A-Za-z0-9]+)$/;
 const LABELS_FILE = '.labels.json';
+const SETTINGS_FILE = '.carousel.json';
 const MAX_LABEL_LENGTH = 200;
+
+// 播放速度（秒）：圖片每張、PDF 每頁停留多久；影片一律播完
+export const DEFAULT_SETTINGS = { imageSeconds: 5, pdfPageSeconds: 5 };
+export const SECONDS_RANGE = { min: 1, max: 600 };
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -28,7 +33,7 @@ class HttpError extends Error {
   }
 }
 
-export function setupMediaRoutes(app, { mediaDirectory, onChange, logger }) {
+export function setupMediaRoutes(app, { mediaDirectory, onChange, onSettingsChange, logger }) {
   const resolveInMedia = name => path.join(mediaDirectory, name);
 
   // 所有會改動檔案的操作依序執行，避免同時上傳時拿到相同編號
@@ -68,6 +73,28 @@ export function setupMediaRoutes(app, { mediaDirectory, onChange, logger }) {
     const target = resolveInMedia(LABELS_FILE);
     const temp = `${target}.${crypto.randomUUID()}.tmp`;
     await fs.promises.writeFile(temp, JSON.stringify(labels, null, 2), 'utf8');
+    await fs.promises.rename(temp, target);
+  }
+
+  async function readSettings() {
+    try {
+      const data = JSON.parse(await fs.promises.readFile(resolveInMedia(SETTINGS_FILE), 'utf8'));
+      const settings = { ...DEFAULT_SETTINGS };
+      for (const key of Object.keys(DEFAULT_SETTINGS)) {
+        const value = Number(data?.[key]);
+        if (Number.isInteger(value) && value >= SECONDS_RANGE.min && value <= SECONDS_RANGE.max) settings[key] = value;
+      }
+      return settings;
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  async function writeSettings(settings) {
+    await fs.promises.mkdir(mediaDirectory, { recursive: true });
+    const target = resolveInMedia(SETTINGS_FILE);
+    const temp = `${target}.${crypto.randomUUID()}.tmp`;
+    await fs.promises.writeFile(temp, JSON.stringify(settings, null, 2), 'utf8');
     await fs.promises.rename(temp, target);
   }
 
@@ -169,9 +196,10 @@ export function setupMediaRoutes(app, { mediaDirectory, onChange, logger }) {
   // 媒體清單（看板與管理頁共用）
   app.get('/api/media', async (req, res) => {
     try {
-      const [items, labels] = await Promise.all([listMedia(), readLabels()]);
+      const [items, labels, settings] = await Promise.all([listMedia(), readLabels(), readSettings()]);
       res.setHeader('Cache-Control', 'no-cache');
       res.json({
+        settings,
         media: items.map(item => ({
           number: item.number,
           name: item.name,
@@ -247,6 +275,33 @@ export function setupMediaRoutes(app, { mediaDirectory, onChange, logger }) {
       res.json({ success: true });
     } catch (error) {
       sendError(res, error, '刪除失敗');
+    }
+  });
+
+  // 播放速度：GET / PUT /api/media/settings，body 為 { imageSeconds, pdfPageSeconds }
+  app.get('/api/media/settings', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({ settings: await readSettings(), range: SECONDS_RANGE });
+  });
+
+  app.put('/api/media/settings', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const settings = await readSettings();
+      for (const [key, label] of [['imageSeconds', '圖片停留秒數'], ['pdfPageSeconds', 'PDF 每頁秒數']]) {
+        if (body[key] === undefined) continue;
+        const value = Number(body[key]);
+        if (!Number.isInteger(value) || value < SECONDS_RANGE.min || value > SECONDS_RANGE.max) {
+          throw new HttpError(400, `${label}必須是 ${SECONDS_RANGE.min}～${SECONDS_RANGE.max} 的整數`);
+        }
+        settings[key] = value;
+      }
+      await exclusive(() => writeSettings(settings));
+      logger.info('已更新播放速度', settings);
+      onSettingsChange?.(settings);
+      res.json({ success: true, settings });
+    } catch (error) {
+      sendError(res, error, '儲存播放速度失敗');
     }
   });
 

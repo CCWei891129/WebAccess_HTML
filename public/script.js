@@ -376,6 +376,13 @@ socket.on('media-updated', () => {
   }
 });
 
+// 播放速度在管理頁被調整了 → 從下一個畫面開始套用
+socket.on('carousel-settings-updated', (settings) => {
+  console.log('播放速度已更新', settings);
+  MediaCarousel.applySettings(settings);
+  MediaCarousel.rescheduleCurrentWait();
+});
+
 // 伺服器的點位清單更新了（新增／改名點位）→ 重新載入
 socket.on('alarm-map-updated', () => {
   console.log('點位清單已更新，重新載入');
@@ -646,8 +653,15 @@ class AlarmManager {
 }
 
 class MediaCarousel {
+  // 預設停留時間，實際值由伺服器的播放速度設定決定（管理頁 /manage 可調整）
   static IMAGE_DURATION = 5000;
   static PDF_PAGE_DURATION = 5000;
+
+  static applySettings(settings) {
+    const seconds = value => (Number.isFinite(value) && value > 0 ? value * 1000 : null);
+    this.IMAGE_DURATION = seconds(settings?.imageSeconds) ?? this.IMAGE_DURATION;
+    this.PDF_PAGE_DURATION = seconds(settings?.pdfPageSeconds) ?? this.PDF_PAGE_DURATION;
+  }
 
   static items = [];
   static index = 0;
@@ -656,6 +670,7 @@ class MediaCarousel {
   static running = false;
   static timer = null;
   static resolveWait = null;
+  static waitInfo = null;
   static video = null;
   static pdfDocument = null;
 
@@ -675,6 +690,7 @@ class MediaCarousel {
       }
 
       this.items = data.media;
+      this.applySettings(data.settings);
       this.index = 0;
       if (this.items.length === 0) {
         DOM.mediaContent.textContent = '尚無輪播媒體';
@@ -696,6 +712,7 @@ class MediaCarousel {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    this.waitInfo = null;
     if (this.resolveWait) {
       this.resolveWait();
       this.resolveWait = null;
@@ -728,7 +745,7 @@ class MediaCarousel {
       image.decode().then(() => {
         if (generation === this.generation && itemToken === this.itemToken) {
           DOM.mediaContent.replaceChildren(image);
-          this.wait(this.IMAGE_DURATION, generation);
+          this.wait(this.IMAGE_DURATION, generation, true, 'image');
         }
       }).catch(() => {
         if (generation === this.generation && itemToken === this.itemToken) {
@@ -815,7 +832,7 @@ class MediaCarousel {
           if (this.pdfDocument === pdf) this.pdfDocument = null;
           return;
         }
-        await this.wait(this.PDF_PAGE_DURATION, generation, false);
+        await this.wait(this.PDF_PAGE_DURATION, generation, false, 'pdf');
         if (generation !== this.generation || itemToken !== this.itemToken) {
           await pdf.destroy();
           if (this.pdfDocument === pdf) this.pdfDocument = null;
@@ -841,16 +858,30 @@ class MediaCarousel {
     }
   }
 
-  static wait(duration, generation, advance = true) {
+  // kind：'image' 或 'pdf'，播放速度改變時用來重新計算目前這一張還要停多久
+  static wait(duration, generation, advance = true, kind = null) {
     return new Promise(resolve => {
       this.resolveWait = resolve;
-      this.timer = setTimeout(() => {
+      const done = () => {
         this.timer = null;
         this.resolveWait = null;
+        this.waitInfo = null;
         if (advance && generation === this.generation) this.showNext(generation);
         resolve();
-      }, duration);
+      };
+      this.waitInfo = { kind, startedAt: Date.now(), done };
+      this.timer = setTimeout(done, duration);
     });
+  }
+
+  // 播放速度改變時，正在顯示的圖片／PDF 頁改用新秒數（扣掉已經停留的時間）
+  static rescheduleCurrentWait() {
+    const info = this.waitInfo;
+    if (!this.timer || !info?.kind) return;
+    const duration = info.kind === 'image' ? this.IMAGE_DURATION : this.PDF_PAGE_DURATION;
+    const remaining = Math.max(0, duration - (Date.now() - info.startedAt));
+    clearTimeout(this.timer);
+    this.timer = setTimeout(info.done, remaining);
   }
 }
 

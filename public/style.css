@@ -284,18 +284,15 @@ body {
   min-height: 0;
 }
 
+/* 輪播媒體一律以螢幕大小為準，等比例放大或縮小到碰到上下或左右邊緣（不變形、不裁切），
+   小圖也會放大到滿版；比例和螢幕不同時，另一側留黑邊 */
 .media-content img,
 .media-content video,
 .media-content canvas {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
-.media-content video {
   width: 100%;
   height: 100%;
+  object-fit: contain;
 }
 
 /* 警報彈窗 */

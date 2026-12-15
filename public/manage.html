@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>輪播媒體管理</title>
+  <link href="/fonts/inter/inter.css" rel="stylesheet">
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #273449;
+      --line: #334155;
+      --line-strong: #475569;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-strong: #2563eb;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: 'Inter', 'Segoe UI', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans TC', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    button { font: inherit; }
+
+    .page {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 20px 120px;
+    }
+
+    header.top {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
+    h1 { margin: 0; font-size: 1.6rem; font-weight: 700; }
+    .subtitle { margin: 4px 0 0; color: var(--muted); font-size: 0.95rem; }
+
+    .link-button {
+      color: var(--text);
+      text-decoration: none;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.9rem;
+      white-space: nowrap;
+    }
+    .link-button:hover { background: var(--surface); }
+
+    .hint {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-bottom: 16px;
+    }
+    .hint strong { color: var(--text); font-weight: 600; }
+
+    /* 上傳區 */
+    .dropzone {
+      display: block;
+      border: 2px dashed var(--line-strong);
+      border-radius: var(--radius);
+      padding: 28px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+      margin-bottom: 12px;
+    }
+    .dropzone:hover, .dropzone:focus-within, .dropzone.dragover {
+      border-color: var(--primary);
+      background: rgba(59, 130, 246, 0.08);
+    }
+    .dropzone.disabled { opacity: 0.45; pointer-events: none; }
+    .dropzone .big { font-size: 1.1rem; font-weight: 600; }
+    .dropzone .small { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+    .dropzone input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+    .uploads { display: grid; gap: 8px; margin-bottom: 20px; }
+    .upload-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 0.9rem;
+    }
+    .upload-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .upload-row .state { color: var(--muted); }
+    .upload-row.done .state { color: var(--success); }
+    .upload-row.failed .state { color: var(--danger); }
+    .progress { grid-column: 1 / -1; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+    .progress > div { height: 100%; width: 0; background: var(--primary); transition: width 0.2s; }
+    .upload-row.done .progress > div { background: var(--success); }
+    .upload-row.failed .progress > div { background: var(--danger); }
+
+    /* 清單 */
+    .list-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin: 8px 0 10px;
+    }
+    .list-head h2 { margin: 0; font-size: 1.1rem; }
+    .list-head .count { color: var(--muted); font-size: 0.9rem; }
+
+    ol.media-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+
+    .item {
+      display: grid;
+      grid-template-columns: 28px 36px 120px 1fr auto;
+      align-items: center;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+    }
+    .item.dragging { opacity: 0.4; }
+    .item.drop-before { box-shadow: 0 -3px 0 0 var(--primary); }
+    .item.drop-after { box-shadow: 0 3px 0 0 var(--primary); }
+
+    .handle {
+      cursor: grab;
+      color: var(--muted);
+      font-size: 1.2rem;
+      text-align: center;
+      user-select: none;
+    }
+    .handle:active { cursor: grabbing; }
+
+    .order {
+      font-weight: 700;
+      font-size: 1.15rem;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    .thumb {
+      width: 120px;
+      height: 68px;
+      border-radius: 6px;
+      background: #0b1220;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      position: relative;
+    }
+    .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb .badge {
+      position: absolute;
+      left: 4px;
+      bottom: 4px;
+      background: rgba(15, 23, 42, 0.85);
+      color: var(--text);
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+    .thumb .pdf-icon { font-weight: 800; font-size: 1.1rem; color: #fca5a5; letter-spacing: 1px; }
+
+    .info { min-width: 0; }
+    .info .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .info .meta { color: var(--muted); font-size: 0.82rem; }
+
+    .actions { display: flex; gap: 6px; }
+    .icon-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      min-width: 38px;
+      height: 38px;
+      padding: 0 10px;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    .icon-btn:hover:not(:disabled) { border-color: var(--line-strong); background: #31415a; }
+    .icon-btn:disabled { opacity: 0.3; cursor: default; }
+    .icon-btn.danger { color: #fca5a5; }
+    .icon-btn.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.15); border-color: var(--danger); }
+
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      border: 1px dashed var(--line);
+      border-radius: var(--radius);
+      padding: 36px 16px;
+    }
+
+    /* 未儲存的排序 */
+    .savebar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: #1e3a8a;
+      border-top: 1px solid var(--primary);
+      padding: 12px 20px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      transform: translateY(100%);
+      visibility: hidden;
+      transition: transform 0.2s, visibility 0.2s;
+    }
+    .savebar.show { transform: translateY(0); visibility: visible; }
+    .savebar .text { font-weight: 600; }
+    .btn {
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 18px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.primary { background: var(--primary); color: white; }
+    .btn.primary:hover { background: var(--primary-strong); }
+    .btn.ghost { background: transparent; color: var(--text); border: 1px solid rgba(255, 255, 255, 0.4); }
+    .btn.danger { background: var(--danger); color: white; }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+
+    /* 確認視窗 */
+    dialog {
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--text);
+      padding: 20px 22px;
+      max-width: 420px;
+      width: calc(100% - 40px);
+    }
+    dialog::backdrop { background: rgba(2, 6, 23, 0.7); }
+    dialog h3 { margin: 0 0 8px; }
+    dialog p { margin: 0 0 18px; color: var(--muted); word-break: break-all; }
+    dialog .buttons { display: flex; justify-content: flex-end; gap: 10px; }
+
+    /* 提示訊息 */
+    .toast {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translate(-50%, -150%);
+      background: var(--surface-2);
+      border: 1px solid var(--line-strong);
+      border-left: 4px solid var(--success);
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-weight: 500;
+      transition: transform 0.25s;
+      z-index: 10;
+      max-width: calc(100% - 32px);
+    }
+    .toast.show { transform: translate(-50%, 0); }
+    .toast.error { border-left-color: var(--danger); }
+    .toast.warning { border-left-color: var(--warning); }
+
+    @media (max-width: 640px) {
+      .item { grid-template-columns: 22px 28px 80px 1fr; }
+      .thumb { width: 80px; height: 46px; }
+      .actions { grid-column: 1 / -1; justify-content: flex-end; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="top">
+      <div>
+        <h1>輪播媒體管理</h1>
+        <p class="subtitle">變更後所有看板會自動更新，不需要重新整理看板。</p>
+      </div>
+      <a class="link-button" href="/" target="_blank" rel="noopener">開啟看板畫面 ↗</a>
+    </header>
+
+    <div class="hint">
+      依清單順序輪播：<strong>圖片</strong>每張 5 秒、<strong>PDF</strong> 每頁 5 秒、<strong>影片</strong>播完自動換下一個。
+      發生警報時會暫停輪播，警報解除後從第一個重新開始。
+    </div>
+
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="fileInput" multiple
+             accept=".jpg,.jpeg,.png,.gif,.svg,.webp,.bmp,.mp4,.webm,.ogg,.pdf">
+      <div class="big">把檔案拖到這裡，或點一下選擇檔案</div>
+      <div class="small">圖片（JPG、PNG、GIF、WebP、SVG、BMP）、影片（MP4、WebM）、PDF ・ 可一次選多個 ・ 單檔上限 2 GB ・ 新檔案會加在最後面</div>
+    </label>
+    <div class="uploads" id="uploads"></div>
+
+    <div class="list-head">
+      <h2>播放順序</h2>
+      <span class="count" id="count"></span>
+    </div>
+    <ol class="media-list" id="mediaList"></ol>
+  </main>
+
+  <div class="savebar" id="savebar" role="region" aria-label="未儲存的排序">
+    <span class="text">播放順序已調整，尚未儲存</span>
+    <button class="btn ghost" id="revertBtn" type="button">還原</button>
+    <button class="btn primary" id="saveBtn" type="button">儲存順序</button>
+  </div>
+
+  <dialog id="confirmDialog">
+    <h3>刪除這個媒體？</h3>
+    <p id="confirmText"></p>
+    <div class="buttons">
+      <button class="btn ghost" value="cancel" id="confirmCancel" type="button">取消</button>
+      <button class="btn danger" id="confirmOk" type="button">刪除</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const ALLOWED = ['jpg', 'jpeg', 'png', 'gif', 'svg', 'webp', 'bmp', 'mp4', 'webm', 'ogg', 'pdf'];
+    const MAX_BYTES = 2 * 1024 * 1024 * 1024;
+    const TYPE_NAMES = { image: '圖片', video: '影片', pdf: 'PDF' };
+
+    const $ = id => document.getElementById(id);
+    const state = {
+      saved: [],      // 伺服器上的順序
+      current: [],    // 畫面上的順序（可能尚未儲存）
+      uploading: 0,
+      busy: false,
+      pendingRemoteChange: false
+    };
+
+    // ---------- 共用 ----------
+    function formatSize(bytes) {
+      if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB';
+      if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' MB';
+      return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    }
+
+    let toastTimer = null;
+    function toast(message, kind = 'success') {
+      const el = $('toast');
+      el.textContent = message;
+      el.className = `toast show ${kind}`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.className = `toast ${kind}`; }, kind === 'error' ? 6000 : 3000);
+    }
+
+    async function api(url, options = {}) {
+      const response = await fetch(url, options);
+      let data = {};
+      try { data = await response.json(); } catch {}
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || `伺服器回應錯誤（${response.status}）`);
+      }
+      return data;
+    }
+
+    const isDirty = () => state.current.length !== state.saved.length ||
+      state.current.some((item, i) => item.name !== state.saved[i].name);
+
+    // ---------- 清單 ----------
+    async function loadList() {
+      try {
+        const data = await api('/api/media');
+        state.saved = data.media;
+        state.current = [...data.media];
+        state.pendingRemoteChange = false;
+        render();
+      } catch (error) {
+        toast('無法讀取媒體清單：' + error.message, 'error');
+      }
+    }
+
+    function makeThumb(item) {
+      const box = document.createElement('div');
+      box.className = 'thumb';
+      if (item.type === 'image') {
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.alt = '';
+        img.src = item.url;
+        box.append(img);
+      } else if (item.type === 'video') {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.preload = 'metadata';
+        video.src = item.url + '#t=0.5';
+        box.append(video);
+      } else {
+        const icon = document.createElement('span');
+        icon.className = 'pdf-icon';
+        icon.textContent = 'PDF';
+        box.append(icon);
+      }
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = TYPE_NAMES[item.type] || item.type;
+      box.append(badge);
+      return box;
+    }
+
+    function button(text, title, onClick, extraClass = '') {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `icon-btn ${extraClass}`;
+      b.textContent = text;
+      b.title = title;
+      b.setAttribute('aria-label', title);
+      b.addEventListener('click', onClick);
+      return b;
+    }
+
+    function render() {
+      const list = $('mediaList');
+      const dirty = isDirty();
+      list.replaceChildren();
+
+      const total = state.current.reduce((sum, item) => sum + item.size, 0);
+      $('count').textContent = state.current.length ? `共 ${state.current.length} 個・${formatSize(total)}` : '';
+
+      if (state.current.length === 0) {
+        const empty = document.createElement('li');
+        empty.className = 'empty';
+        empty.textContent = '目前沒有輪播媒體，看板會顯示「尚無輪播媒體」。請從上方上傳檔案。';
+        list.append(empty);
+      }
+
+      state.current.forEach((item, index) => {
+        const li = document.createElement('li');
+        li.className = 'item';
+        li.draggable = true;
+        li.dataset.index = index;
+
+        const handle = document.createElement('div');
+        handle.className = 'handle';
+        handle.textContent = '⠿';
+        handle.title = '拖曳調整順序';
+
+        const order = document.createElement('div');
+        order.className = 'order';
+        order.textContent = index + 1;
+
+        const info = document.createElement('div');
+        info.className = 'info';
+        const label = document.createElement('div');
+        label.className = 'label';
+        label.textContent = item.label;
+        label.title = item.label;
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.textContent = `${TYPE_NAMES[item.type] || item.type}・${formatSize(item.size)}` +
+          (item.label !== item.name ? `・檔案 ${item.name}` : '');
+        info.append(label, meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        const up = button('↑', '往前移', () => move(index, index - 1));
+        const down = button('↓', '往後移', () => move(index, index + 1));
+        up.disabled = index === 0 || state.busy;
+        down.disabled = index === state.current.length - 1 || state.busy;
+        const preview = button('預覽', '在新分頁開啟', () => window.open(item.url, '_blank', 'noopener'));
+        const del = button('刪除', '刪除這個媒體', () => confirmDelete(item), 'danger');
+        // 有未儲存的排序時不能刪除，避免順序被打亂
+        del.disabled = dirty || state.busy;
+        if (dirty) del.title = '請先儲存或還原順序';
+        actions.append(up, down, preview, del);
+
+        li.append(handle, order, makeThumb(item), info, actions);
+        attachDrag(li, index);
+        list.append(li);
+      });
+
+      $('savebar').classList.toggle('show', dirty);
+      $('saveBtn').disabled = state.busy;
+      $('revertBtn').disabled = state.busy;
+      // 有未儲存的排序時暫停上傳，避免新檔案打亂順序
+      $('dropzone').classList.toggle('disabled', dirty || state.busy);
+    }
+
+    // ---------- 排序 ----------
+    function move(from, to) {
+      if (to < 0 || to >= state.current.length || from === to) return;
+      const [item] = state.current.splice(from, 1);
+      state.current.splice(to, 0, item);
+      render();
+    }
+
+    let dragFrom = null;
+    function attachDrag(li, index) {
+      li.addEventListener('dragstart', event => {
+        if (state.busy) { event.preventDefault(); return; }
+        dragFrom = index;
+        li.classList.add('dragging');
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(index));
+      });
+      li.addEventListener('dragend', () => {
+        dragFrom = null;
+        document.querySelectorAll('.item').forEach(el => el.classList.remove('dragging', 'drop-before', 'drop-after'));
+      });
+      li.addEventListener('dragover', event => {
+        if (dragFrom === null) return; // 從桌面拖進來的檔案交給上傳區處理
+        event.preventDefault();
+        const rect = li.getBoundingClientRect();
+        const after = event.clientY > rect.top + rect.height / 2;
+        li.classList.toggle('drop-before', !after);
+        li.classList.toggle('drop-after', after);
+      });
+      li.addEventListener('dragleave', () => li.classList.remove('drop-before', 'drop-after'));
+      li.addEventListener('drop', event => {
+        if (dragFrom === null) return;
+        event.preventDefault();
+        const rect = li.getBoundingClientRect();
+        const after = event.clientY > rect.top + rect.height / 2;
+        let to = index + (after ? 1 : 0);
+        if (dragFrom < to) to--;
+        move(dragFrom, to);
+      });
+    }
+
+    async function saveOrder() {
+      state.busy = true;
+      render();
+      try {
+        await api('/api/media/order', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ order: state.current.map(item => item.name) })
+        });
+        toast('播放順序已儲存，看板已更新');
+      } catch (error) {
+        toast(error.message, 'error');
+      } finally {
+        state.busy = false;
+        await loadList();
+      }
+    }
+
+    $('saveBtn').addEventListener('click', saveOrder);
+    $('revertBtn').addEventListener('click', () => {
+      state.current = [...state.saved];
+      render();
+      if (state.pendingRemoteChange) loadList();
+    });
+
+    // ---------- 刪除 ----------
+    let deleteTarget = null;
+    function confirmDelete(item) {
+      deleteTarget = item;
+      $('confirmText').textContent = `「${item.label}」會從所有看板移除，刪除後無法復原。`;
+      $('confirmDialog').showModal();
+    }
+    $('confirmCancel').addEventListener('click', () => $('confirmDialog').close());
+    $('confirmOk').addEventListener('click', async () => {
+      $('confirmDialog').close();
+      const item = deleteTarget;
+      if (!item) return;
+      state.busy = true;
+      render();
+      try {
+        await api(`/api/media/${encodeURIComponent(item.name)}`, { method: 'DELETE' });
+        toast(`已刪除「${item.label}」`);
+      } catch (error) {
+        toast(error.message, 'error');
+      } finally {
+        state.busy = false;
+        await loadList();
+      }
+    });
+
+    // ---------- 上傳 ----------
+    function uploadOne(file, row) {
+      return new Promise(resolve => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `/api/media?filename=${encodeURIComponent(file.name)}`);
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.upload.addEventListener('progress', event => {
+          if (event.lengthComputable) {
+            const percent = Math.round(event.loaded / event.total * 100);
+            row.bar.style.width = percent + '%';
+            row.state.textContent = `上傳中 ${percent}%`;
+          }
+        });
+        const finish = (ok, message) => {
+          row.el.classList.add(ok ? 'done' : 'failed');
+          row.bar.style.width = '100%';
+          row.state.textContent = message;
+          resolve(ok);
+        };
+        xhr.addEventListener('load', () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText); } catch {}
+          if (xhr.status >= 200 && xhr.status < 300 && data.success !== false) finish(true, '完成');
+          else finish(false, data.error || `失敗（${xhr.status}）`);
+        });
+        xhr.addEventListener('error', () => finish(false, '連線失敗'));
+        xhr.addEventListener('abort', () => finish(false, '已取消'));
+        xhr.send(file);
+      });
+    }
+
+    function addUploadRow(file) {
+      const el = document.createElement('div');
+      el.className = 'upload-row';
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = `${file.name}（${formatSize(file.size)}）`;
+      const stateEl = document.createElement('div');
+      stateEl.className = 'state';
+      stateEl.textContent = '等待中';
+      const progress = document.createElement('div');
+      progress.className = 'progress';
+      const bar = document.createElement('div');
+      progress.append(bar);
+      el.append(name, stateEl, progress);
+      $('uploads').append(el);
+      return { el, bar, state: stateEl };
+    }
+
+    async function handleFiles(fileList) {
+      if (isDirty()) {
+        toast('請先儲存或還原播放順序，再上傳新檔案', 'warning');
+        return;
+      }
+      const files = [...fileList];
+      if (files.length === 0) return;
+      $('uploads').replaceChildren();
+
+      let okCount = 0;
+      state.uploading++;
+      // 依選擇的順序一個一個上傳，加到清單最後
+      for (const file of files) {
+        const row = addUploadRow(file);
+        const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+        if (!ALLOWED.includes(ext)) {
+          row.el.classList.add('failed');
+          row.state.textContent = '不支援的檔案格式';
+          continue;
+        }
+        if (file.size > MAX_BYTES) {
+          row.el.classList.add('failed');
+          row.state.textContent = '超過 2 GB';
+          continue;
+        }
+        if (file.size === 0) {
+          row.el.classList.add('failed');
+          row.state.textContent = '檔案是空的';
+          continue;
+        }
+        if (await uploadOne(file, row)) okCount++;
+      }
+      state.uploading--;
+
+      const failed = files.length - okCount;
+      if (okCount > 0) toast(failed ? `已上傳 ${okCount} 個，${failed} 個失敗` : `已上傳 ${okCount} 個檔案，看板已更新`, failed ? 'warning' : 'success');
+      else toast('沒有檔案上傳成功', 'error');
+      await loadList();
+    }
+
+    const dropzone = $('dropzone');
+    $('fileInput').addEventListener('change', event => {
+      handleFiles(event.target.files);
+      event.target.value = '';
+    });
+    ['dragenter', 'dragover'].forEach(type => dropzone.addEventListener(type, event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      dropzone.classList.add('dragover');
+    }));
+    ['dragleave', 'drop'].forEach(type => dropzone.addEventListener(type, () => dropzone.classList.remove('dragover')));
+    dropzone.addEventListener('drop', event => {
+      if (!event.dataTransfer.files.length) return;
+      event.preventDefault();
+      handleFiles(event.dataTransfer.files);
+    });
+    // 檔案拖到頁面其他地方時，不要讓瀏覽器直接打開它
+    window.addEventListener('dragover', event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); });
+    window.addEventListener('drop', event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); });
+
+    // 離開頁面前提醒未儲存的排序
+    window.addEventListener('beforeunload', event => {
+      if (isDirty() || state.uploading > 0) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
+
+    // ---------- 其他人變更時同步 ----------
+    if (window.io) {
+      const socket = io();
+      socket.on('media-updated', () => {
+        if (state.busy || state.uploading > 0) return; // 自己的操作完成後會重新讀取
+        if (isDirty()) {
+          state.pendingRemoteChange = true;
+          toast('其他人變更了媒體清單；儲存前請先按「還原」取得最新清單', 'warning');
+          return;
+        }
+        loadList();
+      });
+    }
+
+    loadList();
+  </script>
+</body>
+</html>

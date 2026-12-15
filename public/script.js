@@ -367,6 +367,15 @@ socket.on('alarm-status-update', (data) => {
   applyServerStatus(data);
 });
 
+// 輪播媒體在管理頁被更新了 → 正在輪播就從第一個重新開始；警報顯示中不打斷，等回到輪播時自然會讀到新清單
+socket.on('media-updated', () => {
+  console.log('輪播媒體已更新');
+  if (MediaCarousel.running) {
+    MediaCarousel.stop();
+    MediaCarousel.start();
+  }
+});
+
 // 伺服器的點位清單更新了（新增／改名點位）→ 重新載入
 socket.on('alarm-map-updated', () => {
   console.log('點位清單已更新，重新載入');

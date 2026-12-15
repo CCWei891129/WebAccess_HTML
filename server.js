@@ -6,6 +6,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import https from "https";
+import { setupMediaRoutes } from "./media-manager.js";
 
 // WebAccess Server 使用內部自簽憑證，略過 TLS 驗證
 const insecureHttpsAgent = new https.Agent({ rejectUnauthorized: false });
@@ -48,6 +49,8 @@ app.use(express.static("public", {
 }));
 
 const http = createServer(app);
+// 上傳大型影片可能超過預設的 5 分鐘請求逾時，放寬到 30 分鐘
+http.requestTimeout = 30 * 60 * 1000;
 const io = new Server(http);
 
 // 獲取 __dirname（在 ESM 中需要特別處理）
@@ -530,46 +533,22 @@ function setupRoutes() {
     res.json(statusPayload());
   });
 
-  // 依數字檔名提供輪播媒體清單，例如 1.jpg、2.mp4、3.pdf
-  app.get('/api/media', async (req, res) => {
-    const mediaDirectory = path.join(__dirname, 'public', 'media');
-    const supportedTypes = new Map([
-      ['jpg', 'image'], ['jpeg', 'image'], ['png', 'image'], ['gif', 'image'],
-      ['svg', 'image'],
-      ['webp', 'image'], ['bmp', 'image'], ['mp4', 'video'], ['webm', 'video'],
-      ['ogg', 'video'], ['pdf', 'pdf']
-    ]);
+  // 輪播媒體：清單、上傳、刪除、排序（見 media-manager.js）
+  let mediaNotifyTimer = null;
+  setupMediaRoutes(app, {
+    mediaDirectory: path.join(__dirname, 'public', 'media'),
+    // 連續上傳多個檔案時合併成一次通知，看板才不會一直重新開始輪播
+    onChange: () => {
+      clearTimeout(mediaNotifyTimer);
+      mediaNotifyTimer = setTimeout(() => io.emit('media-updated'), 1000);
+    },
+    logger: Logger
+  });
 
-    try {
-      await fs.promises.mkdir(mediaDirectory, { recursive: true });
-      const entries = await fs.promises.readdir(mediaDirectory, { withFileTypes: true });
-      const media = (await Promise.all(entries
-        .filter(entry => entry.isFile())
-        .map(async entry => {
-          const match = /^(\d+)\.([^.]+)$/.exec(entry.name);
-          if (!match) return null;
-
-          const type = supportedTypes.get(match[2].toLowerCase());
-          if (!type) return null;
-
-          const filePath = path.join(mediaDirectory, entry.name);
-          const stats = await fs.promises.stat(filePath);
-          return {
-            number: Number(match[1]),
-            name: entry.name,
-            type,
-            url: `/media/${encodeURIComponent(entry.name)}?v=${stats.size}-${Math.floor(stats.mtimeMs)}`
-          };
-        })))
-        .filter(Boolean)
-        .sort((a, b) => a.number - b.number || a.name.localeCompare(b.name, undefined, { numeric: true }));
-
-      res.setHeader('Cache-Control', 'no-cache');
-      res.json({ media });
-    } catch (error) {
-      Logger.error('讀取輪播媒體清單失敗', error);
-      res.status(500).json({ success: false, error: '無法讀取輪播媒體清單' });
-    }
+  // 輪播媒體管理頁（與看板頁分開）
+  app.get('/manage', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.sendFile(path.join(__dirname, 'public', 'manage.html'));
   });
 
   app.use('/vendor/pdfjs', express.static(path.join(__dirname, 'node_modules', 'pdfjs-dist', 'build')));

@@ -93,8 +93,24 @@ function classifyWebaccessError(error) {
 }
 
 // 送給前端的警報狀態；ready=false 代表伺服器剛啟動、還沒有真實資料，前端應維持原畫面
+// 看板反應時間診斷：每次廣播警報狀態都給一個序號並記下送出時間；
+// 看板收到後立刻回報（alarm-ack），用伺服器自己的時鐘算出「送出 → 看板開始處理」花多久
+const ReactionDiagnostics = {
+  seq: 0,
+  sentAt: new Map(),   // seq → 送出時間
+  acks: new Map(),     // `${socketId}:${seq}` → 毫秒
+  records: [],         // 最近 50 筆
+  nextSeq() {
+    this.seq++;
+    this.sentAt.set(this.seq, Date.now());
+    if (this.sentAt.size > 200) this.sentAt.delete(this.sentAt.keys().next().value);
+    return this.seq;
+  }
+};
+
 function statusPayload() {
   return {
+    seq: ReactionDiagnostics.seq,
     status: AppState.lastAlarmStatus,
     ready: AppState.statusReady,
     webaccessConnected: AppState.webaccessConnected,
@@ -436,6 +452,7 @@ class AlarmManager {
 
     if (changed) this.recordAlarmHistory(newStatus);
     AppState.lastAlarmStatus = newStatus;
+    ReactionDiagnostics.nextSeq();
     io.emit('alarm-status-update', statusPayload());
     Logger.info("警報狀態已更新並廣播");
   }
@@ -545,6 +562,16 @@ function setupRoutes() {
     // 播放速度改了：看板從下一個畫面開始套用，不必重新開始輪播
     onSettingsChange: settings => io.emit('carousel-settings-updated', settings),
     logger: Logger
+  });
+
+  // 看板反應時間診斷
+  app.get('/api/diagnostics', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({ records: ReactionDiagnostics.records });
+  });
+  app.get('/diagnostics', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.sendFile(path.join(__dirname, 'public', 'diagnostics.html'));
   });
 
   // 輪播媒體管理頁（與看板頁分開）
@@ -667,6 +694,45 @@ function setupSocketIO() {
     
     // 發送當前警報狀態給新連接的客戶端
     socket.emit('alarm-status-update', statusPayload());
+
+    // 看板反應時間診斷（只記錄，不影響顯示）
+    socket.on('alarm-ack', (data) => {
+      const sent = ReactionDiagnostics.sentAt.get(Number(data?.seq));
+      if (!sent) return;
+      ReactionDiagnostics.acks.set(`${socket.id}:${data.seq}`, Date.now() - sent);
+      if (ReactionDiagnostics.acks.size > 500) ReactionDiagnostics.acks.delete(ReactionDiagnostics.acks.keys().next().value);
+    });
+
+    socket.on('client-timing', (data) => {
+      if (!data || typeof data !== 'object') return;
+      const num = value => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : null);
+      const text = (value, max = 120) => (typeof value === 'string' ? value.slice(0, max) : null);
+      const userAgent = String(socket.handshake.headers['user-agent'] || '');
+      const record = {
+        time: new Date().toISOString(),
+        ip: String(socket.handshake.address || '').replace('::ffff:', ''),
+        device: /BrightSign/i.test(userAgent) ? 'BrightSign' : (text(data.device, 60) || '瀏覽器'),
+        userAgent: userAgent.slice(0, 200),
+        transport: socket.conn?.transport?.name || null,
+        source: text(data.source, 20),
+        alarm: text(data.alarm),
+        serverToClientMs: ReactionDiagnostics.acks.get(`${socket.id}:${data.seq}`) ?? null,
+        handleToPaintMs: num(data.handleToPaintMs),
+        imageMs: num(data.imageMs),
+        imageDownloadMs: num(data.imageDownloadMs),
+        imageDecodeMs: num(data.imageDecodeMs),
+        imageKB: num(data.imageKB),
+        imageSize: text(data.imageSize, 30),
+        imageAttempts: num(data.imageAttempts),
+        maxLagBeforeMs: num(data.maxLagBeforeMs),
+        maxLagAfterMs: num(data.maxLagAfterMs),
+        carousel: text(data.carousel, 20),
+        screen: text(data.screen, 30)
+      };
+      ReactionDiagnostics.records.unshift(record);
+      ReactionDiagnostics.records.length = Math.min(ReactionDiagnostics.records.length, 50);
+      Logger.info('看板反應時間', record);
+    });
     
     socket.on('disconnect', () => {
       Logger.info('客戶端已斷線', { socketId: socket.id });

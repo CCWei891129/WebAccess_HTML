@@ -339,7 +339,8 @@ socket.on('settings-updated', (data) => {
 
 // 即時警報狀態更新 - 這是關鍵的即時更新功能！
 // 套用伺服器送來的警報狀態（Socket 推播與輪詢共用）
-function applyServerStatus(data) {
+function applyServerStatus(data, source = 'socket') {
+  ReactionTimer.ack(data);
   if (typeof data.webaccessConnected !== 'undefined') {
     AppState.webaccessConnected = data.webaccessConnected;
   }
@@ -357,8 +358,111 @@ function applyServerStatus(data) {
   if (!AppState.serverReady) return;
 
   AppState.lastAlarmStatus = data.status || {};
+  const before = ReactionTimer.before();
   AlarmManager.handleAlarmStatus(AppState.lastAlarmStatus);
+  ReactionTimer.after(before, data, source);
 }
+
+// 看板反應時間診斷：新警報出現時，記錄「開始處理 → 畫面顯示 → 樓層圖完成」各花多久，
+// 以及這段時間前後頁面有沒有被其他工作（例如繪製 PDF）卡住，回報給伺服器（/diagnostics 查看）。
+// 只做記錄，不影響任何顯示。
+const ReactionTimer = {
+  LAG_TICK: 250,
+  lagSamples: [],   // [時間, 卡住毫秒]
+
+  startLagMonitor() {
+    let last = performance.now();
+    setInterval(() => {
+      const now = performance.now();
+      const lag = now - last - this.LAG_TICK;
+      last = now;
+      if (lag > 100) this.lagSamples.push([now, Math.round(lag)]);
+      while (this.lagSamples.length && now - this.lagSamples[0][0] > 60000) this.lagSamples.shift();
+    }, this.LAG_TICK);
+  },
+
+  maxLag(from, to) {
+    return this.lagSamples
+      .filter(([time, lag]) => time >= from && time - lag <= to)
+      .reduce((max, [, lag]) => Math.max(max, lag), 0);
+  },
+
+  ack(data) {
+    try {
+      if (data && data.seq && socket.connected) socket.emit('alarm-ack', { seq: data.seq });
+    } catch {}
+  },
+
+  before() {
+    return {
+      at: performance.now(),
+      names: new Set(AppState.activeAlarmEntries.map(([name]) => name)),
+      carousel: MediaCarousel.running ? (MediaCarousel.currentType || '輪播') : '警報畫面'
+    };
+  },
+
+  after(before, data, source) {
+    try {
+      const newNames = AppState.activeAlarmEntries.map(([name]) => name).filter(name => !before.names.has(name));
+      if (newNames.length === 0) return;
+      this.measure(before, data, source, newNames[newNames.length - 1]);
+    } catch (error) {
+      console.warn('反應時間診斷失敗:', error.message);
+    }
+  },
+
+  measure(before, data, source, alarm) {
+    const report = {
+      seq: data.seq,
+      source,
+      alarm,
+      carousel: before.carousel,
+      screen: `${window.innerWidth}x${window.innerHeight}`,
+      maxLagBeforeMs: this.maxLag(before.at - 15000, before.at)
+    };
+
+    // 畫面實際畫出來的時間：等兩個畫面更新週期
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      report.handleToPaintMs = performance.now() - before.at;
+      const img = DOM.container.querySelector('.alarm-popup .floor-plan-img');
+      if (!img) return this.send(report, before);
+
+      const finish = async () => {
+        report.imageMs = performance.now() - before.at;
+        const floorPath = (img.getAttribute('src') || '').split('?')[0].replace(/\.[^.]+$/, '');
+        const entries = performance.getEntriesByType('resource').filter(entry => floorPath && entry.name.includes(floorPath) && entry.startTime >= before.at - 50);
+        report.imageAttempts = entries.length;
+        const hit = entries[entries.length - 1];
+        if (hit) {
+          report.imageDownloadMs = hit.duration;
+          report.imageKB = (hit.encodedBodySize || hit.transferSize || 0) / 1024;
+        }
+        if (img.naturalWidth) {
+          report.imageSize = `${img.naturalWidth}x${img.naturalHeight}`;
+          const decodeStart = performance.now();
+          try { await img.decode(); } catch {}
+          report.imageDecodeMs = performance.now() - decodeStart;
+        } else {
+          report.imageSize = '找不到圖';
+        }
+        this.send(report, before);
+      };
+
+      if (img.complete && (img.naturalWidth || img.style.display === 'none')) return finish();
+      let done = false;
+      const once = () => { if (!done) { done = true; finish(); } };
+      img.addEventListener('load', once);
+      // 找不到圖時會依序嘗試多種副檔名，等最後結果
+      const watcher = setInterval(() => { if (img.style.display === 'none') { clearInterval(watcher); once(); } }, 200);
+      setTimeout(() => { clearInterval(watcher); once(); }, 60000);
+    }));
+  },
+
+  send(report, before) {
+    report.maxLagAfterMs = this.maxLag(before.at, performance.now());
+    try { socket.emit('client-timing', report); } catch {}
+  }
+};
 
 socket.on('alarm-status-update', (data) => {
   console.log('收到警報狀態即時更新');
@@ -466,7 +570,7 @@ class AlarmManager {
     try {
       const response = await NetworkUtils.fetchWithRetry('/api/alarm-status');
       const data = await response.json();
-      applyServerStatus(data);
+      applyServerStatus(data, 'poll');
 
       // 請求成功：重置失敗計數，並把先前因失敗而放慢的輪詢改回來
       AppState.retryCount = 0;
@@ -671,6 +775,7 @@ class MediaCarousel {
   static timer = null;
   static resolveWait = null;
   static waitInfo = null;
+  static currentType = null;
   static video = null;
   static pdfDocument = null;
 
@@ -735,6 +840,7 @@ class MediaCarousel {
     if (!this.running || generation !== this.generation || this.items.length === 0) return;
 
     const item = this.items[this.index];
+    this.currentType = { image: '圖片', video: '影片', pdf: 'PDF' }[item?.type] || null;
     const itemToken = ++this.itemToken;
     this.index = (this.index + 1) % this.items.length;
 
@@ -1495,6 +1601,7 @@ function initializeApp() {
   socket.connect();
   setupEventListeners();
   injectStyles();
+  ReactionTimer.startLagMonitor();
   AlarmManager.startPolling();
 }
 

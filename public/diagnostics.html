@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>看板反應時間診斷</title>
+  <link href="/fonts/inter/inter.css" rel="stylesheet">
+  <style>
+    :root { --bg:#0f172a; --surface:#1e293b; --line:#334155; --text:#f8fafc; --muted:#94a3b8; --bad:#f87171; --warn:#fbbf24; --ok:#34d399; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:'Inter','Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',sans-serif; line-height:1.5; }
+    main { max-width:1200px; margin:0 auto; padding:24px 16px 48px; }
+    h1 { margin:0 0 4px; font-size:1.5rem; }
+    .sub { color:var(--muted); margin:0 0 16px; font-size:0.92rem; }
+    .howto { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:12px 16px; margin-bottom:16px; font-size:0.9rem; color:var(--muted); }
+    .howto strong { color:var(--text); }
+    .howto ol { margin:6px 0 0; padding-left:20px; }
+    .wrap { overflow-x:auto; border:1px solid var(--line); border-radius:10px; }
+    table { border-collapse:collapse; width:100%; font-size:0.86rem; }
+    th, td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; vertical-align:top; }
+    th { background:var(--surface); color:var(--muted); font-weight:600; position:sticky; top:0; }
+    td.num { text-align:right; font-variant-numeric:tabular-nums; }
+    .bad { color:var(--bad); font-weight:700; }
+    .warn { color:var(--warn); font-weight:600; }
+    .ok { color:var(--ok); }
+    tr.record td { border-bottom:0; padding-bottom:2px; }
+    td.verdict { white-space:normal; padding-top:0; font-size:0.85rem; }
+    .device-bs { color:#93c5fd; font-weight:600; }
+    .empty { padding:28px; text-align:center; color:var(--muted); }
+    .small { color:var(--muted); font-size:0.78rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>看板反應時間診斷</h1>
+    <p class="sub">每次有<strong>新警報</strong>出現時，每台開著看板的裝置都會記錄一筆。此頁每 5 秒自動更新，保留最近 50 筆（服務重啟後清空）。</p>
+
+    <div class="howto">
+      <strong>怎麼看：</strong>
+      <ol>
+        <li><strong>送出 → 開始處理</strong>：伺服器發出警報到看板開始處理花多久（用伺服器的時鐘量，不受看板時間誤差影響）。</li>
+        <li><strong>處理前卡住</strong>：警報進來前 15 秒內，看板頁面最長「忙到沒空回應」多久。這個數字大，代表看板當時在做吃效能的事（看「當時輪播」）。</li>
+        <li><strong>畫出紅字</strong>、<strong>樓層圖完成</strong>：從開始處理算起，紅字畫到螢幕上、樓層圖顯示完成各花多久。</li>
+      </ol>
+    </div>
+
+    <div class="wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>時間</th>
+            <th>裝置</th>
+            <th>新警報</th>
+            <th>送出 → 開始處理</th>
+            <th>處理前卡住</th>
+            <th>畫出紅字</th>
+            <th>樓層圖完成</th>
+            <th>圖片下載</th>
+            <th>圖片解碼</th>
+            <th>圖片</th>
+            <th>當時輪播</th>
+            <th>連線方式</th>
+          </tr>
+        </thead>
+        <tbody id="rows"><tr><td class="empty" colspan="12">載入中…</td></tr></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    const ms = v => (v == null ? '—' : v >= 1000 ? (v / 1000).toFixed(1) + ' 秒' : v + ' ms');
+    const level = v => (v == null ? '' : v >= 2000 ? 'bad' : v >= 700 ? 'warn' : 'ok');
+
+    function verdict(r) {
+      const reasons = [];
+      const delivery = r.serverToClientMs;
+      const lag = Math.max(r.maxLagBeforeMs || 0, r.maxLagAfterMs || 0);
+      if (delivery != null && delivery >= 2000) {
+        if (lag >= delivery * 0.5) {
+          reasons.push(`看板頁面忙碌，警報晚了約 ${ms(delivery)} 才被處理（當時：${r.carousel || '未知'}）`);
+        } else if (r.transport && r.transport !== 'websocket') {
+          reasons.push(`警報送達慢（${ms(delivery)}），連線方式是 ${r.transport}，不是 websocket，可能是網路或連線方式造成`);
+        } else {
+          reasons.push(`警報送達慢（${ms(delivery)}），看板沒有明顯忙碌，偏向網路傳輸問題`);
+        }
+      } else if (delivery == null && r.source === 'poll') {
+        reasons.push('這筆是透過定時查詢收到的（即時推播沒有先送到）');
+      }
+      if (r.handleToPaintMs >= 2000) reasons.push(`處理後畫面延遲 ${ms(r.handleToPaintMs)} 才畫出來（看板很忙）`);
+      if (r.imageDownloadMs >= 1500) reasons.push(`樓層圖下載 ${ms(r.imageDownloadMs)}（${r.imageKB ?? '?'} KB），檔案可能太大`);
+      if (r.imageDecodeMs >= 1500) reasons.push(`樓層圖解碼 ${ms(r.imageDecodeMs)}（${r.imageSize || '?'}），解析度可能太高`);
+      if (r.imageAttempts > 1 && r.imageSize !== '找不到圖') reasons.push(`嘗試了 ${r.imageAttempts} 種副檔名才找到圖`);
+      if (r.imageSize === '找不到圖') reasons.push('找不到樓層圖');
+      return reasons.length ? reasons.join('；') : '正常';
+    }
+
+    function cell(text, className = '') {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (className) td.className = className;
+      return td;
+    }
+
+    async function refresh() {
+      try {
+        const { records } = await (await fetch('/api/diagnostics', { cache: 'no-store' })).json();
+        const rows = document.getElementById('rows');
+        rows.replaceChildren();
+        if (!records.length) {
+          const tr = document.createElement('tr');
+          tr.append(cell('還沒有紀錄。請觸發一次警報（開著看板的每台裝置都會各記一筆）。', 'empty'));
+          tr.firstChild.colSpan = 12;
+          rows.append(tr);
+          return;
+        }
+        for (const r of records) {
+          const tr = document.createElement('tr');
+          const time = new Date(r.time);
+          const device = document.createElement('td');
+          device.innerHTML = '';
+          const name = document.createElement('div');
+          name.textContent = r.device;
+          if (r.device === 'BrightSign') name.className = 'device-bs';
+          const ip = document.createElement('div');
+          ip.className = 'small';
+          ip.textContent = `${r.ip}・${r.screen || ''}`;
+          device.append(name, ip);
+          tr.append(
+            cell(time.toLocaleString('zh-TW', { hour12: false })),
+            device,
+            cell(r.alarm || ''),
+            cell(ms(r.serverToClientMs), 'num ' + level(r.serverToClientMs)),
+            cell(ms(Math.max(r.maxLagBeforeMs || 0, 0)), 'num ' + level(r.maxLagBeforeMs)),
+            cell(ms(r.handleToPaintMs), 'num ' + level(r.handleToPaintMs)),
+            cell(ms(r.imageMs), 'num ' + level(r.imageMs)),
+            cell(ms(r.imageDownloadMs), 'num ' + level(r.imageDownloadMs)),
+            cell(ms(r.imageDecodeMs), 'num ' + level(r.imageDecodeMs)),
+            cell(r.imageSize ? `${r.imageSize}${r.imageKB != null ? `・${r.imageKB} KB` : ''}` : '—'),
+            cell(r.carousel || '—'),
+            cell(r.transport || '—')
+          );
+          tr.className = 'record';
+          const verdictRow = document.createElement('tr');
+          const text = verdict(r);
+          const verdictCell = cell(`判讀：${text}`, 'verdict ' + (text === '正常' ? 'ok' : 'warn'));
+          verdictCell.colSpan = 12;
+          verdictRow.append(verdictCell);
+          rows.append(tr, verdictRow);
+        }
+      } catch (error) {
+        console.error(error);
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>

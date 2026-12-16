@@ -28,6 +28,14 @@
     .device-bs { color:#93c5fd; font-weight:600; }
     .empty { padding:28px; text-align:center; color:var(--muted); }
     .small { color:var(--muted); font-size:0.78rem; }
+    .toolbar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+    .copy-btn { background:#3b82f6; color:white; border:0; border-radius:8px; padding:9px 18px; font:inherit; font-weight:600; cursor:pointer; }
+    .copy-btn:hover { background:#2563eb; }
+    .copy-btn:disabled { opacity:0.5; cursor:default; }
+    .copy-status { font-size:0.9rem; }
+    details.text-box { margin-top:16px; }
+    details.text-box summary { cursor:pointer; color:var(--muted); font-size:0.9rem; }
+    details.text-box textarea { width:100%; height:260px; margin-top:8px; background:#0b1220; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:0.82rem/1.5 ui-monospace, Consolas, 'Microsoft JhengHei', monospace; }
   </style>
 </head>
 <body>
@@ -42,6 +50,11 @@
         <li><strong>處理前卡住</strong>：警報進來前 15 秒內，看板頁面最長「忙到沒空回應」多久。這個數字大，代表看板當時在做吃效能的事（看「當時輪播」）。</li>
         <li><strong>畫出紅字</strong>、<strong>樓層圖完成</strong>：從開始處理算起，紅字畫到螢幕上、樓層圖顯示完成各花多久。</li>
       </ol>
+    </div>
+
+    <div class="toolbar">
+      <button class="copy-btn" id="copyBtn" type="button" disabled>複製結果</button>
+      <span class="copy-status" id="copyStatus" role="status" aria-live="polite"></span>
     </div>
 
     <div class="wrap">
@@ -65,6 +78,11 @@
         <tbody id="rows"><tr><td class="empty" colspan="12">載入中…</td></tr></tbody>
       </table>
     </div>
+
+    <details class="text-box" id="textBox">
+      <summary>顯示文字內容（複製按鈕沒反應時，可以在這裡全選後手動複製）</summary>
+      <textarea id="textArea" readonly></textarea>
+    </details>
   </main>
 
   <script>
@@ -94,6 +112,61 @@
       return reasons.length ? reasons.join('；') : '正常';
     }
 
+    let latestRecords = [];
+
+    // 把紀錄整理成可以直接貼上的文字
+    function recordsAsText(records) {
+      const now = new Date().toLocaleString('zh-TW', { hour12: false });
+      const lines = [`看板反應時間診斷（${now} 複製，共 ${records.length} 筆，新的在前）`, ''];
+      records.forEach((r, i) => {
+        const time = new Date(r.time).toLocaleString('zh-TW', { hour12: false });
+        lines.push(`[${i + 1}] ${time}｜${r.device}｜${r.ip}｜畫面 ${r.screen || '?'}`);
+        lines.push(`  新警報：${r.alarm || '?'}｜當時輪播：${r.carousel || '?'}｜連線方式：${r.transport || '?'}｜收到方式：${r.source === 'poll' ? '定時查詢' : '即時推播'}`);
+        lines.push(`  送出→開始處理 ${ms(r.serverToClientMs)}｜處理前卡住 ${ms(r.maxLagBeforeMs)}｜處理後卡住 ${ms(r.maxLagAfterMs)}｜畫出紅字 ${ms(r.handleToPaintMs)}｜樓層圖完成 ${ms(r.imageMs)}`);
+        lines.push(`  樓層圖：${r.imageSize || '—'}${r.imageKB != null ? `・${r.imageKB} KB` : ''}｜下載 ${ms(r.imageDownloadMs)}｜解碼 ${ms(r.imageDecodeMs)}｜嘗試 ${r.imageAttempts ?? '—'} 種副檔名`);
+        lines.push(`  判讀：${verdict(r)}`);
+        lines.push(`  瀏覽器：${r.userAgent || '?'}`);
+        lines.push('');
+      });
+      return lines.join('\n');
+    }
+
+    // 內網的 http 網址通常不能用新的剪貼簿 API，失敗時改用舊方法
+    async function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(text); return true; } catch {}
+      }
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.append(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch {}
+      area.remove();
+      return ok;
+    }
+
+    document.getElementById('copyBtn').addEventListener('click', async () => {
+      const text = recordsAsText(latestRecords);
+      document.getElementById('textArea').value = text;
+      const status = document.getElementById('copyStatus');
+      if (await copyText(text)) {
+        status.textContent = `已複製 ${latestRecords.length} 筆，可以直接貼上`;
+        status.className = 'copy-status ok';
+      } else {
+        status.textContent = '瀏覽器不允許自動複製，已在下方顯示文字，請全選（Ctrl+A）後複製（Ctrl+C）';
+        status.className = 'copy-status warn';
+        const box = document.getElementById('textBox');
+        box.open = true;
+        const area = document.getElementById('textArea');
+        area.focus();
+        area.select();
+      }
+    });
+
     function cell(text, className = '') {
       const td = document.createElement('td');
       td.textContent = text;
@@ -104,6 +177,10 @@
     async function refresh() {
       try {
         const { records } = await (await fetch('/api/diagnostics', { cache: 'no-store' })).json();
+        latestRecords = records;
+        document.getElementById('copyBtn').disabled = records.length === 0;
+        const textArea = document.getElementById('textArea');
+        if (document.activeElement !== textArea) textArea.value = recordsAsText(records);
         const rows = document.getElementById('rows');
         rows.replaceChildren();
         if (!records.length) {
